@@ -18,6 +18,7 @@ import {
   type Match,
   type Phase,
   type Pool,
+  type ScheduleEvent,
   type Team,
   type Tournament,
 } from '../../lib/types';
@@ -36,6 +37,7 @@ export default function TournamentHubScreen() {
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
+  const [scheduleEvents, setScheduleEvents] = useState<ScheduleEvent[]>([]);
   const [tab, setTab] = useState<TabKey>('info');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,12 +96,13 @@ export default function TournamentHubScreen() {
     if (divIds.length === 0) {
       setTeams([]);
       setMatches([]);
+      setScheduleEvents([]);
       setLoading(false);
       setRefreshing(false);
       return;
     }
 
-    const [teamsRes, matchesRes] = await Promise.all([
+    const [teamsRes, matchesRes, scheduleEventsRes] = await Promise.all([
       supabase
         .from('teams')
         .select('*')
@@ -111,6 +114,11 @@ export default function TournamentHubScreen() {
         .in('age_group_id', divIds)
         .is('deleted_at', null)
         .order('kickoff_time', { ascending: true }),
+      supabase
+        .from('schedule_events')
+        .select('*')
+        .eq('tournament_id', (tData as Tournament).id)
+        .order('start_time', { ascending: true }),
     ]);
 
     if (teamsRes.error) setError(teamsRes.error.message);
@@ -118,6 +126,10 @@ export default function TournamentHubScreen() {
 
     if (matchesRes.error) setError(matchesRes.error.message);
     else setMatches((matchesRes.data ?? []) as Match[]);
+
+    if (scheduleEventsRes.error) setError(scheduleEventsRes.error.message);
+    else
+      setScheduleEvents((scheduleEventsRes.data ?? []) as ScheduleEvent[]);
 
     setLoading(false);
     setRefreshing(false);
@@ -178,6 +190,7 @@ export default function TournamentHubScreen() {
               divisions={divisions}
               teams={teams}
               matches={matches}
+              scheduleEvents={scheduleEvents}
             />
           )}
         </ScrollView>
@@ -495,11 +508,13 @@ function ScheduleTab({
   divisions,
   teams,
   matches,
+  scheduleEvents,
 }: {
   tournamentSlug: string;
   divisions: Division[];
   teams: Team[];
   matches: Match[];
+  scheduleEvents: ScheduleEvent[];
 }) {
   const [filter, setFilter] = useState<'upcoming' | 'played' | 'all'>('upcoming');
   const divisionsById = useMemo(
@@ -513,6 +528,29 @@ function ScheduleTab({
     if (filter === 'played') return matches.filter((m) => m.status === 'completed');
     return matches.filter((m) => m.status !== 'completed');
   }, [matches, filter]);
+
+  // Fixtures and breaks share one list so a break reads in the position it
+  // actually happens. Breaks are left out of the results-only view.
+  const timeline = useMemo(() => {
+    type Item =
+      | { kind: 'match'; at: number; match: Match }
+      | { kind: 'break'; at: number; event: ScheduleEvent };
+    const items: Item[] = filtered.map((match) => ({
+      kind: 'match',
+      at: new Date(match.kickoff_time).getTime(),
+      match,
+    }));
+    if (filter !== 'played') {
+      for (const event of scheduleEvents) {
+        items.push({
+          kind: 'break',
+          at: new Date(event.start_time).getTime(),
+          event,
+        });
+      }
+    }
+    return items.sort((a, b) => a.at - b.at);
+  }, [filtered, scheduleEvents, filter]);
 
   return (
     <View style={styles.tabContent}>
@@ -536,7 +574,23 @@ function ScheduleTab({
       {filtered.length === 0 ? (
         <Empty text={`No ${filter} matches.`} />
       ) : (
-        filtered.map((m) => {
+        timeline.map((item) => {
+          if (item.kind === 'break') {
+            const evt = item.event;
+            return (
+              <View key={`break-${evt.id}`} style={styles.breakCard}>
+                <Text style={styles.breakMeta}>
+                  {formatBreakWindow(evt.start_time, evt.end_time)}
+                  {evt.court ? `  ·  ${evt.court}` : '  ·  All courts'}
+                </Text>
+                <Text style={styles.breakName}>{evt.name}</Text>
+                {evt.notes ? (
+                  <Text style={styles.breakNotes}>{evt.notes}</Text>
+                ) : null}
+              </View>
+            );
+          }
+          const m = item.match;
           const div = divisionsById.get(m.age_group_id);
           const home = m.home_team_id ? teamsById.get(m.home_team_id) : null;
           const away = m.away_team_id ? teamsById.get(m.away_team_id) : null;
@@ -616,6 +670,13 @@ function formatDateRange(start: string | null, end: string | null) {
     year: 'numeric',
   });
   return `${startStr} – ${endStr}`;
+}
+
+function formatBreakWindow(startIso: string, endIso: string) {
+  const opts = { hour: '2-digit', minute: '2-digit' } as const;
+  const start = new Date(startIso).toLocaleTimeString(undefined, opts);
+  const end = new Date(endIso).toLocaleTimeString(undefined, opts);
+  return `${start} – ${end}`;
 }
 
 function formatKickoff(iso: string) {
@@ -753,6 +814,25 @@ const styles = StyleSheet.create({
   matchTeam: { flex: 1, color: '#0f172a', fontWeight: '500' },
   matchTeamRight: { textAlign: 'right' },
   matchScore: { color: '#0f172a', fontWeight: '700', paddingHorizontal: 12 },
+
+  breakCard: {
+    backgroundColor: '#f1f5f9',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#cbd5e1',
+  },
+  breakMeta: { color: '#64748b', fontSize: 12, marginBottom: 4 },
+  breakName: {
+    color: '#334155',
+    fontWeight: '700',
+    fontSize: 13,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  breakNotes: { color: '#64748b', fontSize: 12, marginTop: 4 },
 
   empty: { paddingVertical: 24, alignItems: 'center' },
   muted: { color: '#64748b' },

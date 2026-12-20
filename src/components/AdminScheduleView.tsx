@@ -22,9 +22,11 @@ import {
   getLondonTimeHHmm,
 } from '@/lib/time'
 import CourtsManager from './CourtsManager'
+import BreaksManager from './BreaksManager'
 import {
   autoPlan,
   type AutoPlanCourt,
+  type AutoPlanBreak,
   type AutoPlanLock,
   type AutoPlanMatch,
 } from '@/lib/autoPlan'
@@ -38,6 +40,7 @@ import type {
   PhaseElement,
   Pool,
   ProgressionRule,
+  ScheduleEvent,
   Team,
   Tournament,
 } from '@/lib/types'
@@ -139,11 +142,18 @@ function minutesToHHMM(total: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
-function slotIndexFromIso(iso: string, gridStartMin: number, totalSlots: number): number {
+// Exact vertical offset for a fixture card. Deliberately NOT snapped to the
+// SLOT_MINUTES lattice: card heights are exact, so snapping the top made a
+// changeover that is not a multiple of SLOT_MINUTES draw uneven gaps.
+// Drop targets (SlotCell) stay on the lattice, so dragging still snaps.
+function topPxFromIso(iso: string, gridStartMin: number, totalSlots: number): number {
   const hhmm = getLondonTimeHHmm(iso)
   const minutes = hhmmToMinutes(hhmm)
-  const idx = Math.floor((minutes - gridStartMin) / SLOT_MINUTES)
-  return Math.max(0, Math.min(totalSlots - 1, idx))
+  const offset = Math.max(
+    0,
+    Math.min(totalSlots * SLOT_MINUTES, minutes - gridStartMin)
+  )
+  return (offset * SLOT_PX) / SLOT_MINUTES
 }
 
 function minutesFromIso(iso: string): number {
@@ -276,6 +286,8 @@ export default function AdminScheduleView({
   const [loading, setLoading] = useState(true)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [showCourtsEditor, setShowCourtsEditor] = useState(false)
+  const [showBreaksEditor, setShowBreaksEditor] = useState(false)
+  const [scheduleEvents, setScheduleEvents] = useState<ScheduleEvent[]>([])
   const [savingLock, setSavingLock] = useState(false)
   const [unplannedFilter, setUnplannedFilter] = useState<string>('all')
   const [backToBackMin, setBackToBackMin] = useState<number>(
@@ -631,6 +643,43 @@ export default function AdminScheduleView({
   useEffect(() => {
     loadCourts()
   }, [loadCourts])
+
+  const loadScheduleEvents = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('schedule_events')
+      .select('*')
+      .eq('tournament_id', tournament.id)
+      .order('start_time', { ascending: true })
+    if (error) {
+      toast.error(`Could not load breaks: ${error.message}`)
+      return
+    }
+    setScheduleEvents((data ?? []) as ScheduleEvent[])
+  }, [supabase, tournament.id])
+
+  useEffect(() => {
+    loadScheduleEvents()
+  }, [loadScheduleEvents])
+
+  // Breaks on the selected competition date. Stored as timestamps, so they
+  // are matched to the day the same way fixture kickoff times are.
+  const dayBreaks: ScheduleEvent[] = useMemo(() => {
+    const baseDate = dateForDay(tournament, day)
+    if (!baseDate) return []
+    return scheduleEvents.filter(
+      (evt) => evt.start_time.slice(0, 10) === baseDate
+    )
+  }, [scheduleEvents, tournament, day])
+
+  const autoPlanBreaks: AutoPlanBreak[] = useMemo(
+    () =>
+      dayBreaks.map((evt) => ({
+        court: evt.court,
+        startMin: minutesFromIso(evt.start_time),
+        endMin: minutesFromIso(evt.end_time),
+      })),
+    [dayBreaks]
+  )
 
   // Sorted courts in display order, scoped to the currently-selected day.
   // Falls back to legacy tournament.courts text[] (08:00–17:00) when the
@@ -1505,6 +1554,7 @@ export default function AdminScheduleView({
           locks,
           backToBackMin: Math.max(0, backToBackMin),
           changeoverMin: Math.max(0, changeoverMin),
+          breaks: autoPlanBreaks,
         })
 
         if (result.placements.length === 0) break
@@ -1784,6 +1834,18 @@ export default function AdminScheduleView({
             </button>
             <button
               type="button"
+              onClick={() => setShowBreaksEditor((s) => !s)}
+              className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 shadow-sm hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              {showBreaksEditor ? 'Hide breaks' : 'Breaks'}
+              {dayBreaks.length > 0 && (
+                <span className="ml-1.5 rounded-full bg-zinc-200 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200">
+                  {dayBreaks.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={handleToggleLock}
               disabled={savingLock}
               className={
@@ -1920,6 +1982,13 @@ export default function AdminScheduleView({
                     </button>
                     <button
                       type="button"
+                      onClick={() => { setShowBreaksEditor((s) => !s); setShowActionsMenu(false); }}
+                      className="px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                    >
+                      {showBreaksEditor ? 'Hide breaks' : `Breaks${dayBreaks.length > 0 ? ` (${dayBreaks.length})` : ''}`}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => { handleToggleLock(); setShowActionsMenu(false); }}
                       disabled={savingLock}
                       className="px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:text-zinc-300 dark:hover:bg-zinc-900"
@@ -1980,6 +2049,16 @@ export default function AdminScheduleView({
           day={day}
           courts={courts}
           onChanged={loadCourts}
+        />
+      )}
+
+      {showBreaksEditor && (
+        <BreaksManager
+          tournamentId={tournament.id}
+          baseDate={dateForDay(tournament, day)}
+          breaks={dayBreaks}
+          courts={sortedCourts}
+          onChanged={loadScheduleEvents}
         />
       )}
 
@@ -2141,6 +2220,7 @@ export default function AdminScheduleView({
             <div className={`flex-1 overflow-hidden ${mobileTab === 'courts' ? 'block' : 'hidden lg:block'}`}>
               <ScheduleGrid
                 courts={sortedCourts}
+                breaks={dayBreaks}
                 matches={effectivePlanned}
                 lanesByCourt={lanesByCourt}
                 courtClashIds={courtClashIds}
@@ -2978,6 +3058,7 @@ function UnplannedColumn({
 
 function ScheduleGrid({
   courts,
+  breaks,
   matches,
   lanesByCourt,
   courtClashIds,
@@ -2994,6 +3075,7 @@ function ScheduleGrid({
   onMobileAssign,
 }: {
   courts: Court[]
+  breaks: ScheduleEvent[]
   matches: MatchWithMeta[]
   lanesByCourt: Map<string, Map<string, LaneAssignment>>
   courtClashIds: Set<string>
@@ -3117,6 +3199,9 @@ function ScheduleGrid({
               <CourtColumnDroppable
                 court={court}
                 matches={courtMatches}
+                breaks={breaks.filter(
+                  (evt) => evt.court === null || evt.court === court.name
+                )}
                 lanes={lanes}
                 courtClashIds={courtClashIds}
                 backToBackIds={backToBackIds}
@@ -3141,6 +3226,7 @@ function ScheduleGrid({
 
 function CourtColumnDroppable({
   court,
+  breaks,
   matches,
   lanes,
   courtClashIds,
@@ -3156,6 +3242,7 @@ function CourtColumnDroppable({
   onAssign,
 }: {
   court: Court
+  breaks: ScheduleEvent[]
   matches: MatchWithMeta[]
   lanes: Map<string, LaneAssignment>
   courtClashIds: Set<string>
@@ -3186,10 +3273,36 @@ function CourtColumnDroppable({
           />
         )
       })}
+      {breaks.map((evt) => {
+        const top = topPxFromIso(evt.start_time, gridStartMin, totalSlots)
+        const startMin = minutesFromIso(evt.start_time)
+        const endMin = minutesFromIso(evt.end_time)
+        const height = Math.max(
+          ((endMin - startMin) / SLOT_MINUTES) * SLOT_PX,
+          SLOT_PX
+        )
+        const label = `${getLondonTimeHHmm(evt.start_time)}–${getLondonTimeHHmm(evt.end_time)}`
+        return (
+          <div
+            key={evt.id}
+            className="pointer-events-none absolute z-0 flex flex-col items-center justify-center overflow-hidden rounded-sm border border-dashed border-zinc-400 bg-zinc-200/80 px-1 text-center dark:border-zinc-600 dark:bg-zinc-800/80"
+            style={{ top, height, left: 2, right: 2 }}
+            title={evt.notes ? `${evt.name} · ${label} · ${evt.notes}` : `${evt.name} · ${label}`}
+          >
+            <span className="truncate text-[11px] font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+              {evt.name}
+            </span>
+            {height >= SLOT_PX * 2 && (
+              <span className="truncate text-[10px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                {label}
+              </span>
+            )}
+          </div>
+        )
+      })}
       {matches.map((m) => {
         if (!m.kickoff_time) return null
-        const slot = slotIndexFromIso(m.kickoff_time, gridStartMin, totalSlots)
-        const top = slot * SLOT_PX
+        const top = topPxFromIso(m.kickoff_time, gridStartMin, totalSlots)
         const height = Math.max(
           (m.duration_minutes / SLOT_MINUTES) * SLOT_PX,
           SLOT_PX * 2

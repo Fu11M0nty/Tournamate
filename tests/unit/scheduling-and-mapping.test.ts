@@ -338,6 +338,244 @@ describe('autoPlan', () => {
     ])
     expect(result.unplacedIds).toEqual([])
   })
+
+  it('starts every division at roughly the same time when divisions outnumber courts', () => {
+    // 6 divisions on 5 courts. Court affinity alone used to give the first five
+    // divisions a court each and strand the sixth for hours, because a division
+    // that already owned a court always outranked one with none.
+    const pairings = [
+      [
+        [1, 7],
+        [5, 3],
+        [2, 8],
+        [6, 4],
+      ],
+      [
+        [5, 1],
+        [7, 3],
+        [6, 2],
+        [8, 4],
+      ],
+      [
+        [1, 3],
+        [7, 5],
+        [2, 4],
+        [8, 6],
+      ],
+    ]
+    const divisions = ['u10', 'u11', 'u12', 'u13', 'u14', 'u15']
+    const matches = divisions.flatMap((division) =>
+      pairings.flatMap((round, roundIndex) =>
+        round.map((pair, matchIndex) => ({
+          id: `${division}-r${roundIndex + 1}-m${matchIndex + 1}`,
+          ageGroupId: division,
+          homeTeamId: `${division}-t${pair[0]}`,
+          awayTeamId: `${division}-t${pair[1]}`,
+          durationMinutes: 20,
+        }))
+      )
+    )
+
+    const result = autoPlan({
+      courts: [1, 2, 3, 4, 5].map((n) => ({
+        name: `Court ${n}`,
+        startMin: 480,
+        endMin: 1020,
+      })),
+      matches,
+      locks: [],
+      backToBackMin: 20,
+      changeoverMin: 0,
+    })
+
+    expect(result.unplacedIds).toEqual([])
+
+    const firstStart = new Map<string, number>()
+    for (const placement of result.placements) {
+      const division = placement.matchId.split('-')[0]
+      const current = firstStart.get(division)
+      if (current === undefined || placement.startMin < current) {
+        firstStart.set(division, placement.startMin)
+      }
+    }
+
+    expect(firstStart.size).toBe(divisions.length)
+    const starts = [...firstStart.values()]
+    // Every division is under way within one match slot of the first whistle.
+    expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(20)
+  })
+
+  it('does not run fixtures through a break that blocks every court', () => {
+    const result = autoPlan({
+      courts: [
+        { name: 'Court 1', startMin: 540, endMin: 700 },
+        { name: 'Court 2', startMin: 540, endMin: 700 },
+      ],
+      matches: [
+        {
+          id: 'm1',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-1a',
+          awayTeamId: 'team-1b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm2',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-2a',
+          awayTeamId: 'team-2b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm3',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-3a',
+          awayTeamId: 'team-3b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm4',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-4a',
+          awayTeamId: 'team-4b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm5',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-5a',
+          awayTeamId: 'team-5b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm6',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-6a',
+          awayTeamId: 'team-6b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm7',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-7a',
+          awayTeamId: 'team-7b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm8',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-8a',
+          awayTeamId: 'team-8b',
+          durationMinutes: 20,
+        },
+      ],
+      locks: [],
+      backToBackMin: 0,
+      // Lunch 10:00-10:30 across the whole venue.
+      breaks: [{ court: null, startMin: 600, endMin: 630 }],
+    })
+
+    expect(result.unplacedIds).toEqual([])
+    for (const placement of result.placements) {
+      const end = placement.startMin + 20
+      // No fixture may overlap the break on any court.
+      expect(placement.startMin < 630 && end > 600).toBe(false)
+    }
+  })
+
+  it('only blocks the named court when a break is scoped to one court', () => {
+    const result = autoPlan({
+      courts: [
+        { name: 'Court 1', startMin: 540, endMin: 700 },
+        { name: 'Court 2', startMin: 540, endMin: 700 },
+      ],
+      matches: [
+        {
+          id: 'm1',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-1a',
+          awayTeamId: 'team-1b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'm2',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-2a',
+          awayTeamId: 'team-2b',
+          durationMinutes: 20,
+        },
+      ],
+      locks: [],
+      backToBackMin: 0,
+      // Court 1 is out of action for the first half hour.
+      breaks: [{ court: 'Court 1', startMin: 540, endMin: 570 }],
+    })
+
+    expect(result.unplacedIds).toEqual([])
+    const courtOneEarly = result.placements.filter(
+      (p) => p.court === 'Court 1' && p.startMin < 570
+    )
+    expect(courtOneEarly).toEqual([])
+    // Court 2 is untouched and still starts on time.
+    expect(
+      result.placements.some((p) => p.court === 'Court 2' && p.startMin === 540)
+    ).toBe(true)
+  })
+
+  it('does not count a break towards team rest', () => {
+    const result = autoPlan({
+      courts: [{ name: 'Court 1', startMin: 540, endMin: 800 }],
+      matches: [
+        {
+          id: 'first',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-b',
+          durationMinutes: 20,
+        },
+        {
+          id: 'second',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-c',
+          durationMinutes: 20,
+        },
+      ],
+      locks: [],
+      backToBackMin: 30,
+      breaks: [{ court: null, startMin: 560, endMin: 620 }],
+    })
+
+    expect(result.unplacedIds).toEqual([])
+    const first = result.placements.find((p) => p.matchId === 'first')!
+    const second = result.placements.find((p) => p.matchId === 'second')!
+    expect(first.startMin).toBe(540)
+    // Team A finishes at 560; the break runs to 620, which already covers the
+    // 30-minute rest, so the second game goes on as soon as the court reopens.
+    expect(second.startMin).toBe(620)
+  })
+
+  it('ignores a break aimed at a court that is not in play', () => {
+    const result = autoPlan({
+      courts: [{ name: 'Court 1', startMin: 540, endMin: 600 }],
+      matches: [
+        {
+          id: 'only',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-b',
+          durationMinutes: 20,
+        },
+      ],
+      locks: [],
+      backToBackMin: 0,
+      breaks: [{ court: 'Court 9', startMin: 540, endMin: 600 }],
+    })
+
+    expect(result.placements).toEqual([
+      { matchId: 'only', court: 'Court 1', startMin: 540 },
+    ])
+  })
 })
 
 describe('qualification mappings', () => {

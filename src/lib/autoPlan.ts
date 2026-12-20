@@ -5,7 +5,8 @@
 // minute-of-day integers; outputs are the same. The component layer is
 // responsible for converting between Date / ISO strings / minutes.
 //
-// Algorithm — round-based with synchronized starts and tiered group affinity:
+// Algorithm — round-based with synchronized starts, balanced across divisions
+// and then by group affinity:
 //   1. Pre-fill court occupancy + team trackers from already-locked matches.
 //   2. Order the unplanned pool: fewest acceptable courts first, then longest
 //      duration first (constraint-first ordering reduces stranding).
@@ -14,7 +15,11 @@
 //         and not overlapping a lock). If none, advance to the next event.
 //      b. For every free court, build the eligible candidate list (court
 //         window OK, court free for the duration, both teams rested past
-//         backToBackMin) and assign a **tier** to each:
+//         backToBackMin). Rank candidates by how many fixtures their
+//         division has already been given — least-played wins the court, so
+//         every division starts at about the same time and none sits idle
+//         for hours when divisions outnumber courts. Ties then break on a
+//         **tier**:
 //         - Tier 0: candidate's age group already has games on this court
 //                   → keep the group where it lives.
 //         - Tier 1: candidate's age group has no court yet → fresh group,
@@ -51,6 +56,17 @@ export interface AutoPlanMatch {
   notBeforeMin?: number | null
 }
 
+/**
+ * A non-match block (lunch, results verification, award ceremony, court
+ * closure). No fixture may start, end, or run through it.
+ */
+export interface AutoPlanBreak {
+  /** Court the break applies to, or null to block every court. */
+  court: string | null
+  startMin: number
+  endMin: number
+}
+
 export interface AutoPlanLock {
   matchId: string
   ageGroupId: string
@@ -66,6 +82,8 @@ export interface AutoPlanInput {
   matches: AutoPlanMatch[]
   locks: AutoPlanLock[]
   backToBackMin: number
+  /** Non-match blocks that fixtures must not overlap. */
+  breaks?: AutoPlanBreak[]
   /** Changeover gap in minutes between consecutive fixtures on a court. */
   changeoverMin?: number
 }
@@ -157,6 +175,22 @@ export function autoPlan(input: AutoPlanInput): AutoPlanResult {
       lock.awayTeamId,
       lock.ageGroupId
     )
+  }
+
+  // Breaks block court time without touching the team/affinity trackers: a
+  // break is not a game, so it must not count towards team rest or a
+  // division's court affinity. No changeover is added after one either —
+  // the break itself is the gap.
+  for (const brk of input.breaks ?? []) {
+    if (brk.endMin <= brk.startMin) continue
+    const targets =
+      brk.court === null ? courts.map((c) => c.name) : [brk.court]
+    for (const name of targets) {
+      const arr = occupancy.get(name)
+      if (!arr) continue // break on a court that is not in play today
+      arr.push({ start: brk.startMin, end: brk.endMin })
+      arr.sort((a, b) => a.start - b.start)
+    }
   }
 
   if (courts.length === 0 || matches.length === 0) {
@@ -281,6 +315,7 @@ export function autoPlan(input: AutoPlanInput): AutoPlanResult {
     for (const court of freeCourts) {
       // Lex-key: [tier, spillBias, fairness]. Smaller wins.
       let bestIdx = -1
+      let bestPlayed = Infinity
       let bestTier = Infinity
       let bestSpill = Infinity
       let bestFairness = Infinity
@@ -310,6 +345,14 @@ export function autoPlan(input: AutoPlanInput): AutoPlanResult {
           for (const n of groupAff.values()) onAnyCourt += n
         }
 
+        // Primary ranking term. onAnyCourt is how many fixtures this division
+        // has already been given, so the division that has played least wins
+        // the court. Without this, tier 0 below ("already lives here") meant
+        // that once every court had a resident division, a division with no
+        // court could not get one until a resident ran out of fixtures —
+        // leaving it idle for hours when divisions outnumber courts.
+        const divisionPlayed = onAnyCourt
+
         const tier =
           onThisCourt > 0
             ? 0 // group already lives on this court
@@ -329,12 +372,17 @@ export function autoPlan(input: AutoPlanInput): AutoPlanResult {
           Math.min(homeGames, awayGames) + 0.25 * (homeGames + awayGames)
 
         if (
-          tier < bestTier ||
-          (tier === bestTier && spillBias < bestSpill) ||
-          (tier === bestTier &&
+          divisionPlayed < bestPlayed ||
+          (divisionPlayed === bestPlayed && tier < bestTier) ||
+          (divisionPlayed === bestPlayed &&
+            tier === bestTier &&
+            spillBias < bestSpill) ||
+          (divisionPlayed === bestPlayed &&
+            tier === bestTier &&
             spillBias === bestSpill &&
             fairness < bestFairness)
         ) {
+          bestPlayed = divisionPlayed
           bestTier = tier
           bestSpill = spillBias
           bestFairness = fairness

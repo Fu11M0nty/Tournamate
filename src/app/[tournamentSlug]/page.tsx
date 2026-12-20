@@ -1,7 +1,13 @@
 import { createPublicSupabaseClient } from '@/lib/supabase'
 import TournamentLandingHub from '@/components/TournamentLandingHub'
 import NotFoundMessage from '@/components/NotFoundMessage'
-import type { AgeGroup, Match, Team, Tournament } from '@/lib/types'
+import type {
+  AgeGroup,
+  Match,
+  ScheduleEvent,
+  Team,
+  Tournament,
+} from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,7 +40,7 @@ export default async function TournamentLandingPage({ params, searchParams }: Pr
     )
   }
 
-  const [groupsRes, teamsRes, matchesRes] = await Promise.all([
+  const [groupsRes, teamsRes, matchesRes, scheduleEventsRes] = await Promise.all([
     supabase
       .from('age_groups')
       .select('*, scoring_system:scoring_systems(*), phases(*, scoring_system:scoring_systems(*), pools(*))')
@@ -42,6 +48,11 @@ export default async function TournamentLandingPage({ params, searchParams }: Pr
       .order('display_order', { ascending: true }),
     supabase.from('teams').select('*').is('deleted_at', null),
     supabase.from('matches').select('*').is('deleted_at', null),
+    supabase
+      .from('schedule_events')
+      .select('*')
+      .eq('tournament_id', tournament.id)
+      .order('start_time', { ascending: true }),
   ])
 
   const groups: AgeGroup[] = groupsRes.data ?? []
@@ -59,6 +70,7 @@ export default async function TournamentLandingPage({ params, searchParams }: Pr
       groups={groups}
       teams={teams}
       matches={matches}
+      scheduleEvents={(scheduleEventsRes.data ?? []) as ScheduleEvent[]}
       activeTab={activeTab as 'info' | 'teams' | 'standings' | 'schedule'}
     />
   )
