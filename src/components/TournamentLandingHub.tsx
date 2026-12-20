@@ -12,7 +12,14 @@ import {
   publicNotice,
 } from '@/lib/publicEventInfo'
 import { formatKickoffDate, formatKickoffTime } from '@/lib/time'
-import type { AgeGroup, Day, Match, Team, Tournament } from '@/lib/types'
+import type {
+  AgeGroup,
+  Day,
+  Match,
+  ScheduleEvent,
+  Team,
+  Tournament,
+} from '@/lib/types'
 import type { ReactNode } from 'react'
 
 type LandingTab = 'info' | 'teams' | 'standings' | 'schedule'
@@ -23,6 +30,7 @@ interface TournamentLandingHubProps {
   groups: AgeGroup[]
   teams: Team[]
   matches: Match[]
+  scheduleEvents: ScheduleEvent[]
   activeTab: LandingTab
 }
 
@@ -125,6 +133,7 @@ export default function TournamentLandingHub({
   groups,
   teams,
   matches,
+  scheduleEvents,
   activeTab,
 }: TournamentLandingHubProps) {
   const [teamSearch, setTeamSearch] = useState('')
@@ -215,6 +224,23 @@ export default function TournamentLandingHub({
       scheduleMode === 'played' ? b.localeCompare(a) : a.localeCompare(b)
     )
   }, [scheduleMode, visibleSchedule])
+
+  // Breaks shown alongside fixtures on the same date. Left out of the
+  // results-only view, where a lunch block would just be noise.
+  const breaksByDate = useMemo(() => {
+    const byDate = new Map<string, ScheduleEvent[]>()
+    if (scheduleMode === 'played') return byDate
+    for (const evt of scheduleEvents) {
+      const key = scheduleDateKey(evt.start_time)
+      const list = byDate.get(key) ?? []
+      list.push(evt)
+      byDate.set(key, list)
+    }
+    for (const list of byDate.values()) {
+      list.sort((a, b) => a.start_time.localeCompare(b.start_time))
+    }
+    return byDate
+  }, [scheduleEvents, scheduleMode])
 
   function toggleFollow(teamId: string) {
     setFollowedTeamIds((current) =>
@@ -577,7 +603,22 @@ export default function TournamentLandingHub({
             <EmptyState>No fixtures match the current filters.</EmptyState>
           ) : (
             <div className="space-y-5">
-              {visibleScheduleByDate.map(([dateKey, dateMatches]) => (
+              {visibleScheduleByDate.map(([dateKey, dateMatches]) => {
+                // Fixtures and breaks share one timeline so a break reads in
+                // the position it actually happens.
+                const dateTimeline = [
+                  ...dateMatches.map((match) => ({
+                    kind: 'match' as const,
+                    at: matchTimeValue(match),
+                    match,
+                  })),
+                  ...(breaksByDate.get(dateKey) ?? []).map((event) => ({
+                    kind: 'break' as const,
+                    at: new Date(event.start_time).getTime(),
+                    event,
+                  })),
+                ].sort((a, b) => a.at - b.at)
+                return (
                 <section key={dateKey} className="space-y-2">
                   <h2 className="text-xs font-extrabold uppercase tracking-[0.25em] text-tm-orange">
                     {formatKickoffDate(`${dateKey}T12:00:00.000Z`, {
@@ -587,7 +628,33 @@ export default function TournamentLandingHub({
                       year: 'numeric',
                     })}
                   </h2>
-                  {dateMatches.map((match) => {
+                  {dateTimeline.map((item) => {
+                    if (item.kind === 'break') {
+                      const evt = item.event
+                      return (
+                        <article
+                          key={`break-${evt.id}`}
+                          className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-4 py-3 dark:border-zinc-700 dark:bg-zinc-900/60"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                            <span>
+                              {formatKickoffTime(evt.start_time)} –{' '}
+                              {formatKickoffTime(evt.end_time)}
+                            </span>
+                            <span>{evt.court ?? 'All courts'}</span>
+                          </div>
+                          <p className="mt-1 text-sm font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
+                            {evt.name}
+                          </p>
+                          {evt.notes ? (
+                            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                              {evt.notes}
+                            </p>
+                          ) : null}
+                        </article>
+                      )
+                    }
+                    const match = item.match
                     const group = groupsById.get(match.age_group_id)
                     const home = match.home_team_id ? teamsById.get(match.home_team_id) : null
                     const away = match.away_team_id ? teamsById.get(match.away_team_id) : null
@@ -624,7 +691,8 @@ export default function TournamentLandingHub({
                     )
                   })}
                 </section>
-              ))}
+                )
+              })}
             </div>
           )}
         </section>

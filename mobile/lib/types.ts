@@ -216,3 +216,16 @@ export interface UmpireAssignment {
   role: UmpireRole;
   umpire?: Umpire;
 }
+
+/** A non-match block on a competition date: lunch, results verification, presentations. */
+export interface ScheduleEvent {
+  id: string;
+  tournament_id: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+  /** Court the break applies to, or null when it pauses every court. */
+  court: string | null;
+  color: string | null;
+  notes: string | null;
+}
