@@ -457,6 +457,8 @@ export const HELP_GUIDES: HelpGuide[] = [
             items: [
               '**Unplanned fixtures** are listed ready to be placed.',
               '**Auto-plan** packs unplanned fixtures into available court time for you, respecting match length and breaks — usually the fastest way to build a first draft.',
+              '**Changeover** (in the toolbar) reserves time on each court between consecutive fixtures, so teams can clear the court before the next game starts. It is saved on the tournament, so every organiser plans with the same spacing. No changeover is added after the last fixture of the day.',
+              '**Back-to-back** is a different setting: it is the minimum rest for a *team* between its own two fixtures, and is remembered per admin rather than saved on the tournament.',
               'Non-match blocks like **lunch breaks or presentations** can be added as schedule events so no fixtures land in them.',
               'The schedule can be exported to Excel for printing or sharing.',
               'When the plan is final, **lock the schedule** (the 🔓/🔒 toggle) — locking prevents accidental changes and unlocks scorecard printing.',
@@ -479,7 +481,7 @@ export const HELP_GUIDES: HelpGuide[] = [
             type: 'list',
             items: [
               'Schedule pool matches before knockout matches — knockout entrants depend on pool results.',
-              'Leave changeover time between matches on the same court.',
+              'Leave changeover time between matches on the same court — set it once with the **Changeover** control and auto-plan will honour it.',
               'Check the Match Entry panel\'s status strip: it shows how many fixtures are still unscheduled or missing a court.',
             ],
           },

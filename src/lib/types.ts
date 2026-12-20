@@ -43,6 +43,9 @@ export interface Tournament {
   courts: string[]
   schedule_locked: boolean
   schedule_mode: TournamentScheduleMode
+  // Changeover gap between fixtures on a court (event-day scheduler).
+  // Added by add_event_day_changeover.sql migration.
+  changeover_minutes?: number
   created_by: string
   // TournaMate fields — added by add_tournamate_fields.sql migration
   sport?: string | null

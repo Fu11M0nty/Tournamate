@@ -282,6 +282,13 @@ export default function AdminScheduleView({
     DEFAULT_BACK_TO_BACK_MIN
   )
   const [b2bLoaded, setB2bLoaded] = useState(false)
+  // Changeover gap between fixtures on a court. Unlike back-to-back (a local
+  // per-admin preference) this is a property of the tournament, so every
+  // organiser regenerating the schedule gets the same spacing.
+  const [changeoverMin, setChangeoverMin] = useState<number>(
+    tournament.changeover_minutes ?? 0
+  )
+  const [savingChangeover, setSavingChangeover] = useState(false)
   const [previewPlacements, setPreviewPlacements] = useState<
     Map<string, { court: string; kickoff_time: string }>
   >(new Map())
@@ -367,6 +374,10 @@ export default function AdminScheduleView({
       // ignore
     }
   }, [backToBackMin, b2bLoaded])
+
+  useEffect(() => {
+    setChangeoverMin(tournament.changeover_minutes ?? 0)
+  }, [tournament.changeover_minutes])
 
   const ageGroupIds = useMemo(() => ageGroups.map((g) => g.id), [ageGroups])
 
@@ -1264,6 +1275,30 @@ export default function AdminScheduleView({
     return result
   }
 
+  async function saveChangeover(next: number) {
+    const clamped = Math.min(120, Math.max(0, Math.floor(next)))
+    setChangeoverMin(clamped)
+    if (clamped === (tournament.changeover_minutes ?? 0)) return
+    setSavingChangeover(true)
+    const { error, data } = await supabase
+      .from('tournaments')
+      .update({ changeover_minutes: clamped })
+      .eq('id', tournament.id)
+      .select()
+    setSavingChangeover(false)
+    if (error) {
+      toast.error(`Could not save changeover: ${error.message}`)
+      setChangeoverMin(tournament.changeover_minutes ?? 0)
+      return
+    }
+    if (!data || data.length === 0) {
+      toast.error('Update blocked by RLS')
+      setChangeoverMin(tournament.changeover_minutes ?? 0)
+      return
+    }
+    onTournamentChanged()
+  }
+
   async function handleToggleLock() {
     setSavingLock(true)
     const { error, data } = await supabase
@@ -1469,6 +1504,7 @@ export default function AdminScheduleView({
           matches: matchesInput,
           locks,
           backToBackMin: Math.max(0, backToBackMin),
+          changeoverMin: Math.max(0, changeoverMin),
         })
 
         if (result.placements.length === 0) break
@@ -1715,6 +1751,30 @@ export default function AdminScheduleView({
               />
               min
             </label>
+            <label
+              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400"
+              title="Changeover time for teams to clear the court before the next fixture starts"
+            >
+              Changeover
+              <input
+                type="number"
+                min={0}
+                max={120}
+                step={1}
+                value={changeoverMin}
+                disabled={savingChangeover}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  setChangeoverMin(Number.isFinite(n) && n >= 0 ? n : 0)
+                }}
+                onBlur={(e) => {
+                  const n = Number(e.target.value)
+                  saveChangeover(Number.isFinite(n) && n >= 0 ? n : 0)
+                }}
+                className="w-14 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs tabular-nums text-zinc-900 shadow-sm focus:border-mk-red focus:outline-none focus:ring-1 focus:ring-mk-red disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+              />
+              min
+            </label>
             <button
               type="button"
               onClick={() => setShowCourtsEditor((s) => !s)}
@@ -1824,6 +1884,29 @@ export default function AdminScheduleView({
                             setBackToBackMin(Number.isFinite(n) && n >= 0 ? n : 0)
                           }}
                           className="w-14 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs tabular-nums text-zinc-900 shadow-sm focus:border-mk-red focus:outline-none focus:ring-1 focus:ring-mk-red dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                        />
+                        min
+                      </div>
+                    </label>
+                    <label className="flex items-center justify-between px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300">
+                      Changeover
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={120}
+                          step={1}
+                          value={changeoverMin}
+                          disabled={savingChangeover}
+                          onChange={(e) => {
+                            const n = Number(e.target.value)
+                            setChangeoverMin(Number.isFinite(n) && n >= 0 ? n : 0)
+                          }}
+                          onBlur={(e) => {
+                            const n = Number(e.target.value)
+                            saveChangeover(Number.isFinite(n) && n >= 0 ? n : 0)
+                          }}
+                          className="w-14 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs tabular-nums text-zinc-900 shadow-sm focus:border-mk-red focus:outline-none focus:ring-1 focus:ring-mk-red disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
                         />
                         min
                       </div>

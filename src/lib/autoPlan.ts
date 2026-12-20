@@ -27,8 +27,10 @@
 //         tier, fairness picks the next match (least-played teams first).
 //      c. Place the chosen candidate on each free court.
 //      d. Advance roundStart to the latest end among placements made this
-//         round — every court starts the *next* match at the same time, even
-//         if a shorter match leaves a 5–10 min idle gap.
+//         round, plus changeoverMin — every court starts the *next* match at
+//         the same time, even if a shorter match leaves a 5–10 min idle gap.
+//         The changeover is also baked into court occupancy, so a court is
+//         not reusable (by the planner or around a lock) until it elapses.
 //   4. Anything left unplaced is reported in `unplacedIds`.
 // =============================================================================
 
@@ -64,6 +66,8 @@ export interface AutoPlanInput {
   matches: AutoPlanMatch[]
   locks: AutoPlanLock[]
   backToBackMin: number
+  /** Changeover gap in minutes between consecutive fixtures on a court. */
+  changeoverMin?: number
 }
 
 export interface AutoPlanPlacement {
@@ -105,6 +109,7 @@ function isFree(occupancy: Range[], start: number, end: number): boolean {
 
 export function autoPlan(input: AutoPlanInput): AutoPlanResult {
   const { courts, matches, locks, backToBackMin } = input
+  const changeoverMin = Math.max(0, Math.floor(input.changeoverMin ?? 0))
 
   const occupancy = new Map<string, Range[]>()
   for (const c of courts) occupancy.set(c.name, [])
@@ -125,7 +130,9 @@ export function autoPlan(input: AutoPlanInput): AutoPlanResult {
   ) {
     if (!occupancy.has(courtName)) occupancy.set(courtName, [])
     const arr = occupancy.get(courtName)!
-    arr.push({ start, end })
+    // Court stays occupied through the changeover. Team rest (teamLastEnd
+    // below) is measured from the real match end, so it is not padded.
+    arr.push({ start, end: end + changeoverMin })
     arr.sort((a, b) => a.start - b.start)
 
     const prevHomeEnd = teamLastEnd.get(homeTeamId) ?? -Infinity
@@ -373,7 +380,7 @@ export function autoPlan(input: AutoPlanInput): AutoPlanResult {
 
     // Sync next round to the slowest finisher this round.
     const longestEnd = Math.max(...placedThisRound.map((p) => p.end))
-    roundStart = longestEnd
+    roundStart = longestEnd + changeoverMin
   }
 
   let earliest: number | null = null
