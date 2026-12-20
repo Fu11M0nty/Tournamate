@@ -282,6 +282,24 @@ Mobile typecheck: `npx tsc --noEmit -p mobile/tsconfig.json`.
 
 ---
 
+## Branching and PRs
+
+`preview` is the staging branch; `main` is production.
+
+| Branch | Deploys to | Purpose |
+|---|---|---|
+| `preview` | `tournamate-git-preview-fu11m0ntys-projects.vercel.app` (Vercel preview alias, behind Deployment Protection) | Staging — exercise changes on a real deployment first |
+| `main` | `www.tournamate.co.uk` | Production |
+
+- Cut feature branches from **`origin/preview`**, not `main`.
+- Open pull requests against **`preview`**: `gh pr create --base preview`.
+- Promote to production as a separate PR from `preview` into `main`, when the user asks to go live.
+- Target `main` directly only when the user explicitly says so (for example a hotfix).
+
+Skipping `preview` ships straight to production *and* leaves staging behind, so a feature that is already live cannot be found on the staging URL.
+
+---
+
 ## Roadmap
 
 Feature ideas and planning live in a **GitHub Projects v2** board (private), not in this repo. Assistants can post items to it and pull work from it via [`scripts/roadmap.mjs`](scripts/roadmap.mjs). Full guide: [`docs/roadmap.md`](docs/roadmap.md).
