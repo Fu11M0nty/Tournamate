@@ -220,6 +220,124 @@ describe('autoPlan', () => {
     expect(result.placements).toEqual([])
     expect(result.unplacedIds).toEqual(['too-long'])
   })
+
+  it('leaves a changeover gap between consecutive fixtures on a court', () => {
+    const result = autoPlan({
+      courts: [{ name: 'Court 1', startMin: 540, endMin: 620 }],
+      matches: [
+        {
+          id: 'match-1',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-b',
+          durationMinutes: 10,
+        },
+        {
+          id: 'match-2',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-c',
+          awayTeamId: 'team-d',
+          durationMinutes: 10,
+        },
+      ],
+      locks: [],
+      backToBackMin: 0,
+      changeoverMin: 5,
+    })
+
+    expect(result.placements).toEqual([
+      { matchId: 'match-1', court: 'Court 1', startMin: 540 },
+      { matchId: 'match-2', court: 'Court 1', startMin: 555 },
+    ])
+    // latestEnd is the last whistle, not the trailing changeover.
+    expect(result.stats.latestEnd).toBe(565)
+  })
+
+  it('keeps fixtures back-to-back when no changeover is configured', () => {
+    const result = autoPlan({
+      courts: [{ name: 'Court 1', startMin: 540, endMin: 620 }],
+      matches: [
+        {
+          id: 'match-1',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-b',
+          durationMinutes: 10,
+        },
+        {
+          id: 'match-2',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-c',
+          awayTeamId: 'team-d',
+          durationMinutes: 10,
+        },
+      ],
+      locks: [],
+      backToBackMin: 0,
+    })
+
+    expect(result.placements).toEqual([
+      { matchId: 'match-1', court: 'Court 1', startMin: 540 },
+      { matchId: 'match-2', court: 'Court 1', startMin: 550 },
+    ])
+  })
+
+  it('applies the changeover after a manually scheduled fixture', () => {
+    const result = autoPlan({
+      courts: [{ name: 'Court 1', startMin: 540, endMin: 620 }],
+      matches: [
+        {
+          id: 'match-2',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-c',
+          awayTeamId: 'team-d',
+          durationMinutes: 10,
+        },
+      ],
+      locks: [
+        {
+          matchId: 'locked-1',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-b',
+          court: 'Court 1',
+          startMin: 540,
+          durationMinutes: 10,
+        },
+      ],
+      backToBackMin: 0,
+      changeoverMin: 10,
+    })
+
+    // Lock ends at 550; the next fixture waits out the 10-minute changeover.
+    expect(result.placements).toEqual([
+      { matchId: 'match-2', court: 'Court 1', startMin: 560 },
+    ])
+  })
+
+  it('still places a final fixture that ends exactly at the court close time', () => {
+    const result = autoPlan({
+      courts: [{ name: 'Court 1', startMin: 540, endMin: 560 }],
+      matches: [
+        {
+          id: 'last-match',
+          ageGroupId: 'division-1',
+          homeTeamId: 'team-a',
+          awayTeamId: 'team-b',
+          durationMinutes: 20,
+        },
+      ],
+      locks: [],
+      backToBackMin: 0,
+      changeoverMin: 10,
+    })
+
+    // No changeover is needed after the last game of the day.
+    expect(result.placements).toEqual([
+      { matchId: 'last-match', court: 'Court 1', startMin: 540 },
+    ])
+    expect(result.unplacedIds).toEqual([])
+  })
 })
 
 describe('qualification mappings', () => {

@@ -77,7 +77,10 @@ export default function AdminSidebar({
         'border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900',
         'transition-transform duration-200 ease-in-out',
         isOpen ? 'translate-x-0' : '-translate-x-full',
-        'lg:relative lg:z-auto lg:translate-x-0',
+        // Desktop: pin below the sticky SiteHeader (48px logo + 16px padding +
+        // 1px border = 65px) so the nav keeps its own scrollbar instead of
+        // stretching to the panel height and scrolling away with it.
+        'lg:sticky lg:top-[65px] lg:bottom-auto lg:z-auto lg:h-[calc(100vh-65px)] lg:shrink-0 lg:translate-x-0 lg:self-start',
       ].join(' ')}
     >
       {/* Branding + close */}

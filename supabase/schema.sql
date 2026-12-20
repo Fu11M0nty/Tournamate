@@ -19,6 +19,7 @@ drop table if exists age_groups cascade;
 drop table if exists competition_dates cascade;
 drop table if exists tournament_venues cascade;
 drop table if exists tournaments cascade;
+drop table if exists interest_registrations cascade;
 
 -- ---------------------------------------------------------------------------
 -- tournaments
@@ -34,6 +35,7 @@ create table tournaments (
   courts        text[] not null default '{}',
   schedule_locked boolean not null default false,
   schedule_mode text not null default 'event_day',
+  changeover_minutes int not null default 0,
   sport         text,
   sport_other   text,
   default_scoring_system_id uuid,
@@ -60,8 +62,35 @@ create table tournaments (
   created_at    timestamptz not null default now(),
   check (status in ('upcoming', 'live', 'complete')),
   check (schedule_mode in ('event_day', 'multi_week')),
+  check (changeover_minutes >= 0 and changeover_minutes <= 120),
   check (brand_primary_color is null or brand_primary_color ~ '^#[0-9A-Fa-f]{6}$')
 );
+
+-- ---------------------------------------------------------------------------
+-- interest_registrations (organiser lead capture)
+-- ---------------------------------------------------------------------------
+create table interest_registrations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  organisation text not null,
+  email text not null,
+  phone text,
+  sport text not null,
+  tournament_type text not null,
+  expected_format text not null,
+  team_count text not null,
+  location text,
+  expected_date text,
+  notes text,
+  status text not null default 'new',
+  created_at timestamptz not null default now(),
+  check (status in ('new', 'contacted', 'closed'))
+);
+
+create index interest_registrations_created_at_idx
+  on interest_registrations (created_at desc);
+create index interest_registrations_status_idx
+  on interest_registrations (status);
 
 -- ---------------------------------------------------------------------------
 -- tournament_venues (one or more host locations)
@@ -756,6 +785,7 @@ alter table element_slots  enable row level security;
 alter table progression_rules enable row level security;
 alter table players         enable row level security;
 alter table schedule_events enable row level security;
+alter table interest_registrations enable row level security;
 
 -- Public (anon) read access
 create policy "tournaments_anon_select"     on tournaments     for select to anon          using (true);
